@@ -1,44 +1,46 @@
-# 星尘粒子系统：跟手优化与测试
+**English** · [简体中文](testing.zh-CN.md) · [Back to the year in review](README.md)
 
-2026-09-12 更新。主文件仍为单个可离线运行的 HTML，视频与人脸保持隐藏。
+# Stardust · Hand tracking and performance tests
 
-## 参考了什么
+September 12, 2026. The demo runs offline in one HTML file. The camera feed and the user's face stay hidden.
 
-- [gesture-particles 的手部输入实现](https://github.com/Wlarskog/gesture-particles/blob/main/src/input/HandTracker.ts)：使用手掌中心作为连续控制量，结合 One Euro 滤波，再映射到场景。借鉴其连续位置控制思路，保留本项目的七种造型。
-- [One Euro 算法作者说明](https://gery.casiez.net/1euro/)：根据动作速度调节滤波强度，平衡静止抖动和快速运动延迟。本项目独立实现这一算法，并按旋转、缩放等控制量调整参数。
-- [Google 官方 Hand Landmarker Worker 示例](https://github.com/google-ai-edge/mediapipe-samples-web/blob/main/src/workers/hand-landmarker.worker.ts)：将图像传给后台线程，测量识别耗时并释放图像。本项目保留独立线程与单帧在途，避免任务积压。
-- [视频帧回调说明](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback)：有新视频帧时触发处理。本项目增加该回调，并为隐藏视频或不支持此接口的浏览器保留回退取帧机制。
+## Design references
 
-这里比较的是公开实现方式，没有将其他项目的展示视频、README 帧率当作本机实测结果。
+- [gesture-particles hand tracker](https://github.com/Wlarskog/gesture-particles/blob/main/src/input/HandTracker.ts) inspired the use of continuous palm position as a control signal. Stardust keeps its seven shapes.
+- [One Euro filter](https://gery.casiez.net/1euro/) adapts smoothing to motion speed. This implementation tunes rotation and zoom separately.
+- [Google's Hand Landmarker worker](https://github.com/google-ai-edge/mediapipe-samples-web/blob/main/src/workers/hand-landmarker.worker.ts) shows how to process images off the main thread, time inference and release images. Stardust allows one frame in flight.
+- [Video frame callbacks](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback) trigger processing on new frames. A fallback handles hidden video and browsers without callback support.
 
-## 本次实际修改
+All measurements below come from local tests. The references informed the design.
 
-1. 加入 SIMD 加速版识别组件，自动检查浏览器支持；保留兼容版离线组件。之前仅内置非 SIMD 版本，是本机测试中一个明显的计算瓶颈。
-2. 正常光线下直接识别原始帧，只用小图测亮度；确实需要暗光增强时才处理整张图片。
-3. 按新摄像头帧提交任务，只保留正在处理的一帧；任务结束后优先读取最新画面，不排队处理旧画面。
-4. 用动态 One Euro 滤波替换原先的平滑方法，移除识别完成后的第二层平滑等待。
-5. 加入最多 25 毫秒、幅度有限的运动预测；停手、反向或输入过期时限制或停止预测。
-6. 默认设为「灵敏」，新增「极灵敏」。增加旋转、远近缩放和小幅张合的响应增益。
+## Changes
 
-## 同机对比结果
+1. Detect SIMD support and load the accelerated tracker when available. Keep the compatible offline build as a fallback. The previous build used only the slower path.
+2. Measure brightness on a small image. Process the original frame in normal light and enhance the full image only when needed.
+3. Skip stale frames. Pick the latest camera frame when the worker finishes.
+4. Replace the old smoothing method with a One Euro filter and remove the second smoothing pass after inference.
+5. Limit motion prediction to 25 ms and cap its range. Reduce or stop prediction on pauses, reversals and stale input.
+6. Make Sensitive the default and add Extra Sensitive. Increase the response to rotation, depth changes and small changes in hand openness.
 
-在同一台电脑、同一 Chrome 测试环境中，使用 Google 官方测试中的 [pointing_up.jpg 和 thumb_up.jpg](https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/tasks/python/test/vision/hand_landmarker_test.py)。画布为 640×480，图片作小幅平移；暗图条件叠加 76% 黑色。每种条件先预热 4 帧，再统计 24 帧。以下为 Worker 内处理时间中位数，包含亮度分析及必要增强。
+## Same-machine benchmark
 
-| 输入条件 | 更新前 | 更新后 | 检出手部 |
-|---|---:|---:|---:|
-| 食指图片，正常亮度 | 60.7 ms | 15.9 ms | 两版均 24/24 |
-| 食指图片，数字压暗 | 60.7 ms | 19.1 ms | 两版均 24/24 |
-| 拇指图片，正常亮度 | 60.7 ms | 16.0 ms | 两版均 24/24 |
-| 拇指图片，数字压暗 | 60.7 ms | 19.3 ms | 两版均 24/24 |
+Both builds ran on the same computer in the same Chrome environment. The test shifted [Google's pointing_up.jpg and thumb_up.jpg](https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/tasks/python/test/vision/hand_landmarker_test.py) slightly on a 640 × 480 canvas. A 76% black overlay simulated dim lighting. Each condition used four warm-up frames followed by 24 measured frames. Times are medians inside the worker, including brightness analysis and any enhancement.
 
-这组测试中，单帧处理耗时降低约 68%–74%。食指图片的食指候选判定均为 24/24，拇指图片均未误判为食指候选。
+| Input | Before | After | Hand detected in each build |
+| --- | ---: | ---: | ---: |
+| Pointing, normal | 60.7 ms | 15.9 ms | 24/24 |
+| Pointing, darkened | 60.7 ms | 19.1 ms | 24/24 |
+| Thumbs up, normal | 60.7 ms | 16.0 ms | 24/24 |
+| Thumbs up, darkened | 60.7 ms | 19.3 ms | 24/24 |
 
-另外检查了离线启动、隐藏视频、模拟动作、校准、模式切换、停手、反向、丢失与重新获得手势、关闭摄像头释放设备、桌面与窄屏界面。
+Median processing time fell by about 68–74%. The pointing detector flagged all 24 pointing frames in each run and never flagged a thumbs-up frame as pointing.
 
-这些数字不是摄像头采集到屏幕显示的完整延迟，也不保证每台设备达到相同速度。数字压暗图片不等同于真实暗光噪声、长曝光和运动模糊；你的实物摄像头与现场光线仍未实测。
+Other checks covered offline startup, hidden video, simulated motion, calibration, mode changes, stops, reversals, tracking loss and recovery, camera release, and desktop and narrow layouts.
 
-## 使用
+The benchmark covers worker processing only. Camera-to-display latency and performance on other devices remain unmeasured. Digitally darkened images cannot reproduce sensor noise, long exposures or motion blur. These tests did not use a live camera under real lighting conditions.
 
-刷新 HTML 后开启手势，先使用默认「灵敏」和「随手控制」。移动手掌旋转，张合聚散，伸食指前后移动缩放。需要更大的动作幅度可选「极灵敏」。暗处保留自动增强，必要时打开屏幕补光。
+## Controls
 
-底部「识别 Hz / ms」反映识别处理状态；顶栏 FPS 反映粒子画面刷新，两者不是同一个指标。
+Reload the page and press G to enable gestures. Start with the default sensitivity and palm control. Move your palm to rotate, open or close it to spread or gather particles, and point while moving toward or away from the camera to zoom. Choose the highest sensitivity for a larger response. In dim light, keep automatic enhancement enabled and use screen lighting if needed.
+
+The lower Hz / ms readout tracks recognition performance. The top FPS counter measures rendering speed.
